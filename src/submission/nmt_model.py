@@ -246,13 +246,20 @@ class NMT(nn.Module):
         # Initialize a list we will use to collect the combined output o_t on each step
         combined_outputs = []
 
-        ### TODO:
         ###     1. Apply the attention projection layer to `enc_hiddens` to obtain `enc_hiddens_proj`,
         ###         which should be shape (b, src_len, h),
         ###         where b = batch size, src_len = maximum source length, h = hidden size.
         ###         This is applying W_{attProj} to h^enc, as described in the PDF.
+
+        # Applies W_{attProj} to h^{enc} to get e_{t,i}
+        enc_hiddens_proj = self.att_projection(enc_hiddens)
+
         ###     2. Construct tensor `Y` of target sentences with shape (tgt_len, b, e) using the target model embeddings.
         ###         where tgt_len = maximum target sentence length, b = batch size, e = embedding size.
+
+        # tgt_len is the size of the padded sentences
+        Y = self.model_embeddings.target(target_padded)
+
         ###     3. Use the torch.split function to iterate over the time dimension of Y.
         ###         Within the loop, this will give you Y_t of shape (1, b, e) where b = batch size, e = embedding size.
         ###             - Squeeze Y_t into a tensor of dimension (b, e).
@@ -261,10 +268,35 @@ class NMT(nn.Module):
         ###               as well as the new combined output o_t.
         ###             - Append o_t to combined_outputs
         ###             - Update o_prev to the new o_t.
+
+        for Y_t in torch.split(Y, 1, dim=0):
+            # The dimensions are (1, b, e) so we squeeze to (b, e)
+            # E.g. [[[0.1, 0.2], [0.3, 0.4]]] -> [[0.1, 0.2], [0.3, 0.4]]
+            Y_t_squeezed = Y_t.squeeze(0)
+
+            # Create Ybar_t by concatenating Y_t_squeezed (b,e) and o_{t-1} (b,h) on the last dimension
+            Ybar_t = torch.cat((Y_t_squeezed, o_prev), dim=1)  # Shape (b, e + h)
+
+            # Calls the step function and gets the dec_state, the combined output o_t, and e_t (attention scores)
+            dec_state, o_t, e_t = self.step(Ybar_t, dec_state, enc_hiddens, enc_hiddens_proj, enc_masks)
+            
+            # Append the o_t of size (b,h) to the list
+            combined_outputs.append(o_t)
+
+            # Update o_prev to the new o_t for the next iteration
+            o_prev = o_t
+
+
+
         ###     4. Use torch.stack to convert combined_outputs from a list length tgt_len of
         ###         tensors shape (b, h), to a single tensor shape (tgt_len, b, h)
         ###         where tgt_len = maximum target sentence length, b = batch size, h = hidden size.
-        ###
+
+        # len(combined_outputs) = tgt_len, each element is shape (b,h) so stack 
+        # converts combined_outputs to shape (tgt_len, b, h) on dim 0
+        combined_outputs = torch.stack(combined_outputs, dim=0)
+
+        
         ### Note:
         ###    - When using the squeeze() function make sure to specify the dimension you want to squeeze
         ###      over. Otherwise, you will remove the batch dimension accidentally, if batch_size = 1.
@@ -280,8 +312,6 @@ class NMT(nn.Module):
         ###         https://pytorch.org/docs/stable/generated/torch.cat.html#torch-cat
         ###     Tensor Stacking:
         ###         https://pytorch.org/docs/stable/generated/torch.stack.html#torch-stack
-        ### START CODE HERE (~9 Lines)
-        ### END CODE HERE
 
         return combined_outputs
 
