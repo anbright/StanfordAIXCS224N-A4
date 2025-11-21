@@ -153,15 +153,33 @@ class NMT(nn.Module):
         """
         enc_hiddens, dec_init_state = None, None
 
-        ### TODO:
         ###     1. Compute tensor `X` of source sentences with shape (src_len, b, e) using the source model embeddings.
         ###         src_len = maximum source sentence length, b = batch size, e = embedding size. Note
         ###         that there is no initial hidden state or cell for the encoder.
+
+        # Applies the embeddings to the padded sentences
+        # Converting to embeddings requires the embedding = nn.ModelEmbedding(); embedding(source) syntax
+        X = self.model_embeddings.source(source_padded)
+
         ###     2. Compute `enc_hiddens`, `last_hidden`, `last_cell` by applying the encoder to `X`.
         ###         - Before you can apply the encoder, you need to apply the `pack_padded_sequence` function to X.
         ###         - After you apply the encoder, you need to apply the `pad_packed_sequence` function to enc_hiddens.
         ###         - Note that the shape of the tensor returned by the encoder is (src_len, b, h*2) and we want to
         ###           return a tensor of shape (b, src_len, h*2) as `enc_hiddens`.
+        
+        # Apply the encoder LSTM layer (contains the full network) to the source embeddings
+        # pack_padded_sequence removes padding in computations for efficiency
+        packed_X = pack_padded_sequence(X, lengths=source_lengths, enforce_sorted=True)
+        
+        enc_hiddens_packed, (last_hidden, last_cell) = self.encoder(packed_X)
+        
+        # Must unpack the sequence to get back to padded form of (src_len, b, h*2)
+        # Returns a tuple of (padded_sequence, lengths)
+        enc_hiddens_temp, _ = pad_packed_sequence(enc_hiddens_packed)
+
+        # Changes the shape from (src_len, b, h*2) to (b, src_len, h*2)
+        enc_hiddens = enc_hiddens_temp.permute(1, 0, 2)
+
         ###     3. Compute `dec_init_state` = (init_decoder_hidden, init_decoder_cell):
         ###         - `init_decoder_hidden`:
         ###             `last_hidden` is a tensor shape (2, b, h). The first dimension corresponds to forwards and backwards.
@@ -173,7 +191,20 @@ class NMT(nn.Module):
         ###             Concatenate the forwards and backwards tensors to obtain a tensor shape (b, 2*h).
         ###             Apply the c_projection layer to this in order to compute init_decoder_cell.
         ###             This is c_0^{dec} in the PDF. Here b = batch size, h = hidden size
-        ###
+        
+        # The h_0^{dec} and c_0^{dec} are created from applying the projections
+        # W_{h} and W_{c} to the hidden and cell states of the encoder
+
+        # The last_hidden and last_cell are of shape (2, b, h) where the first column will be 0 if forward
+        # and 1 if backwards. We can throw out this info and just concatenate the dimensions
+        last_hidden_cat = torch.cat((last_hidden[0], last_hidden[1]), dim=1)  # Shape (b, 2*h)
+        last_cell_cat = torch.cat((last_cell[0], last_cell[1]), dim=1)      # Shape (b, 2*h)
+
+        init_decoder_hidden = self.h_projection(last_hidden_cat)  # Shape (b, h)
+        init_decoder_cell = self.c_projection(last_cell_cat)      # Shape (b, h)
+        dec_init_state = (init_decoder_hidden, init_decoder_cell)
+
+
         ### See the following docs, as you may need to use some of the following functions in your implementation:
         ###     Pack the padded sequence X before passing to the encoder:
         ###         https://pytorch.org/docs/stable/generated/torch.nn.utils.rnn.pack_padded_sequence.html#torch-nn-utils-rnn-pack-padded-sequence
@@ -183,8 +214,6 @@ class NMT(nn.Module):
         ###         https://pytorch.org/docs/stable/generated/torch.cat.html#torch-cat
         ###     Tensor Permute:
         ###         https://pytorch.org/docs/stable/generated/torch.permute.html#torch.permute
-        ### START CODE HERE (~ 8 Lines)
-        ### END CODE HERE
 
         return enc_hiddens, dec_init_state
 
