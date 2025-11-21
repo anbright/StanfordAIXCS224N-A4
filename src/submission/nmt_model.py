@@ -95,8 +95,6 @@ class NMT(nn.Module):
         ###         https://pytorch.org/docs/stable/generated/torch.nn.Linear.html#torch.nn.Linear
         ###     Dropout Layer:
         ###         https://pytorch.org/docs/stable/generated/torch.nn.Dropout.html#torch.nn.Dropout
-        ### START CODE HERE (~8 Lines)
-        ### END CODE HERE
 
 
     def forward(self, source: List[List[str]], target: List[List[str]]) -> torch.Tensor:
@@ -345,11 +343,20 @@ class NMT(nn.Module):
 
         combined_output = None
 
-        ### TODO:
         ###     1. Apply the decoder to `Ybar_t` and `dec_state`to obtain the new dec_state.
+
+        dec_state = self.decoder(Ybar_t, dec_state)
+
         ###     2. Split dec_state into its two parts (dec_hidden, dec_cell)
+
+        dec_hidden, _ = dec_state
+
         ###     3. Compute the attention scores e_t, a Tensor shape (b, src_len).
         ###        Note: b = batch_size, src_len = maximum source length, h = hidden size.
+
+        # e_{t,i} = h_{t}^{dec} . W_{attProj} h_{i}^{enc}
+        e_t = torch.bmm(dec_hidden.unsqueeze(1), enc_hiddens_proj.permute(0, 2, 1)).squeeze(1)
+
         ###
         ###       Hints:
         ###         - dec_hidden is shape (b, h) and corresponds to h^dec_t in the PDF (batched)
@@ -374,20 +381,43 @@ class NMT(nn.Module):
         if enc_masks is not None:
             e_t.data.masked_fill_(enc_masks.bool(), -float('inf'))
 
-        ### TODO:
+
         ###     1. Apply softmax to e_t to yield alpha_t
+
+        # alpha_{t} = softmax(e_{t})
+        alpha_t = F.softmax(e_t, dim=1)
+
         ###     2. Use batched matrix multiplication between alpha_t and enc_hiddens to obtain the
         ###         attention output vector, a_t.
+        
+        # a_t = sum over VocabSize of (alpha_{t,i} * h_{i}^{enc}) 
+        a_t = torch.bmm(alpha_t.unsqueeze(1), enc_hiddens).squeeze(1)
+
         #$$     Hints:
         ###           - alpha_t is shape (b, src_len)
         ###           - enc_hiddens is shape (b, src_len, 2h)
         ###           - a_t should be shape (b, 2h)
         ###           - You will need to do some squeezing and unsqueezing.
         ###     Note: b = batch size, src_len = maximum source length, h = hidden size.
-        ###
+
+
         ###     3. Concatenate dec_hidden with a_t to compute tensor U_t
+
+        # u_t = [h_{t}^{dec}; a_{t}]
+        U_t = torch.cat((dec_hidden, a_t), dim=1)
+
         ###     4. Apply the combined output projection layer to U_t to compute tensor V_t
+
+        # v_t = W_{u} * u_{t}
+        V_t = self.combined_output_projection(U_t)
+
         ###     5. Compute tensor O_t by first applying the Tanh function and then the dropout layer.
+
+        # Tanh
+        V_t_tanh = torch.tanh(V_t)
+        # Dropout
+        O_t = self.dropout(V_t_tanh)
+
         ###
         ### Use the following docs to implement this functionality:
         ###     Softmax:
@@ -400,8 +430,6 @@ class NMT(nn.Module):
         ###         https://pytorch.org/docs/stable/generated/torch.cat.html#torch-cat
         ###     Tanh:
         ###         https://pytorch.org/docs/stable/generated/torch.tanh.html#torch-tanh
-        ### START CODE HERE (~6 Lines)
-        ### END CODE HERE
 
         combined_output = O_t
         return dec_state, combined_output, e_t
