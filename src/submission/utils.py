@@ -39,8 +39,11 @@ def pad_sents(sents, pad_token):
     """
     sents_padded = []
 
-    ### START CODE HERE (~6 Lines)
-    ### END CODE HERE
+    # Determine the maximum length sentence in all sentences
+    max_len = max(len(s) for s in sents)
+
+    # Pad the sentences so that each sentence is of length max_len
+    sents_padded = [s + [pad_token] * (max_len - len(s)) for s in sents]
 
     return sents_padded
 
