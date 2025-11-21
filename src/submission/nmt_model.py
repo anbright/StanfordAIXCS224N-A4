@@ -46,7 +46,7 @@ class NMT(nn.Module):
         self.dropout = None
 
 
-        ### TODO - Initialize the following variables in the following exact order:
+        ### Initialize the following variables in the following exact order:
         ###     self.encoder (Bidirectional LSTM with bias)
         ###     self.decoder (LSTM Cell with bias)
         ###     self.h_projection (Linear Layer with no bias), called W_{h} in the PDF.
@@ -55,6 +55,36 @@ class NMT(nn.Module):
         ###     self.combined_output_projection (Linear Layer with no bias), called W_{u} in the PDF.
         ###     self.target_vocab_projection (Linear Layer with no bias), called W_{vocab} in the PDF.
         ###     self.dropout (Dropout Layer)
+
+        # Create encoder layer of size hidden_size
+        # nn.LSTM will handle hidden_size * 2 when bidirectional = True is set
+        self.encoder = nn.LSTM(input_size=embed_size, hidden_size=hidden_size, bias=True, bidirectional=True)
+
+        # LSTM Cell for the Decoder is a single LSTM unit giving more control
+        # The input is the concatenation of the embedding and the output vector y_bar_t in e+h
+        self.decoder = nn.LSTMCell(input_size=embed_size + hidden_size, hidden_size=hidden_size, bias=True) 
+
+        # W_{h} and W_{c} map from the encoder to decoder hidden size
+        # No bias is included because it is a direct mapping from 2h to h
+        self.h_projection = nn.Linear(in_features=hidden_size * 2, out_features=hidden_size, bias=False)
+        self.c_projection = nn.Linear(in_features=hidden_size * 2, out_features=hidden_size, bias=False)
+
+        # W_{attProj} maps from encoder hidden size to decoder hidden size at the attention layer
+        # allowing e_{t} to be computed from Encoder hidden state (2h) to the Decoder hidden state (h)
+        self.att_projection = nn.Linear(in_features=hidden_size * 2, out_features=hidden_size, bias=False)
+
+        # Combined output projection W_{u} maps from the concatenated output [h_{t}^{dec}; a_{t}] of size 3h to h
+        self.combined_output_projection = nn.Linear(in_features=hidden_size * 3, out_features=hidden_size, bias=False)
+
+        # Target vocab projection W_{vocab} maps from the output o_{t} of size h to the vocabulary size
+        # This will allow us to get a score for each word in the vocabulary which can then be softmaxed for a probability
+        self.target_vocab_projection = nn.Linear(in_features=hidden_size, out_features=len(vocab.tgt), bias=False)
+
+        # The Dropout layer applies dropout and tanh on v_{t} to get o_{t}
+        # The dimensions are retained (h)
+        self.dropout = nn.Dropout(p=dropout_rate)
+        
+
         ###
         ### Use the following docs to properly initialize these variables:
         ###     LSTM:
